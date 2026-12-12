@@ -193,15 +193,15 @@ await page.route('https://lh3.googleusercontent.com/**', (r) => {
   return r.fulfill({ status: 200, headers: { ...cors, 'Content-Type': 'image/jpeg' }, body: fs.readFileSync(PHOTO) });
 });
 
-// Fake Claude API for the location AI. Answers from the folder named in the request.
-const claudeHits = [];
-await page.route('https://api.anthropic.com/**', (route) => {
+// Fake Gemini API for the location AI. Answers from the folder named in the request.
+const geminiHits = [];
+await page.route('https://generativelanguage.googleapis.com/**', (route) => {
   const req = route.request();
   if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
   const body = JSON.parse(req.postData());
-  const content = body.messages[0].content;
-  const text = content.find((c) => c.type === 'text').text;
-  claudeHits.push({ headers: req.headers(), body, text, images: content.filter((c) => c.type === 'image').length });
+  const parts = body.contents[0].parts;
+  const text = parts.find((p) => p.text).text;
+  geminiHits.push({ url: req.url(), headers: req.headers(), body, text, images: parts.filter((p) => p.inlineData).length });
   const folder = text.match(/^Folder: (.*)$/m)?.[1] ?? '';
   const answer = folder === 'Party'
     ? { place: 'Calangute, Goa, India', lat: 15.54, lng: 73.76, confidence: 0.5, reason: 'Beach shacks like north Goa.', alternatives: [{ place: 'Panjim, Goa', lat: 15.49, lng: 73.82 }] }
@@ -209,11 +209,18 @@ await page.route('https://api.anthropic.com/**', (route) => {
   return route.fulfill({
     status: 200,
     headers: { ...cors, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      id: `msg_${claudeHits.length}`, type: 'message', role: 'assistant', model: body.model,
-      content: [{ type: 'text', text: JSON.stringify(answer) }],
-      stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 10 },
-    }),
+    body: JSON.stringify({ candidates: [{ content: { role: 'model', parts: [{ text: JSON.stringify(answer) }] }, finishReason: 'STOP' }] }),
+  });
+});
+
+// Fake OpenStreetMap reverse geocoding.
+const osmHits = [];
+await page.route('https://nominatim.openstreetmap.org/**', (route) => {
+  osmHits.push(route.request().url());
+  return route.fulfill({
+    status: 200,
+    headers: { ...cors, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Calangute Beach', address: { village: 'Calangute', state: 'Goa', country: 'India' } }),
   });
 });
 
@@ -410,32 +417,33 @@ try {
     if (camItem?.location?.source !== 'camera' || camItem.location.lat !== 15.5) throw new Error(JSON.stringify(media));
   });
 
-  await step('places: copy GPS to nearby photos and ask Claude about the rest', async () => {
+  await step('places: copy and name GPS, ask Gemini about the rest', async () => {
     await page.goto('http://localhost:8765/places');
     await page.getByText(/1 of \d+ photos have a place/).waitFor({ timeout: 20000 });
-    await page.getByPlaceholder('sk-ant-…').fill('sk-ant-test-key');
+    await page.getByPlaceholder('AIza…').fill('test-gemini-key');
     await page.getByPlaceholder(/2019–2023/).fill('2024: Goa, India');
     await page.getByText('Save', { exact: true }).click();
     await page.getByText('Find places', { exact: true }).click();
-    await page.getByText(/^Done\. 1 photo filled from camera GPS/).waitFor({ timeout: 30000 });
-    const wa = entryOn('2024-09-20').media.find((m) => m.name === 'IMG-20240920-WA0001.jpg');
-    if (wa?.location?.source !== 'nearby' || wa.location.lat !== 15.5) throw new Error(JSON.stringify(wa));
+    await page.getByText(/^Done\. 1 photo filled from camera GPS, 2 named/).waitFor({ timeout: 120000 });
+    const goa = entryOn('2024-09-20');
+    const wa = goa.media.find((m) => m.name === 'IMG-20240920-WA0001.jpg');
+    if (wa?.location?.source !== 'nearby' || wa.location.name !== 'Calangute Beach, Calangute, India') throw new Error(JSON.stringify(wa));
+    if (goa.places[0]?.name !== 'Calangute Beach, Calangute, India') throw new Error(JSON.stringify(goa.places));
+    if (osmHits.length !== 1) throw new Error(`OpenStreetMap lookups: ${osmHits.length}`);
     const beach = entryOn('2024-09-21');
     if (beach.media[0].location?.source !== 'ai' || beach.media[0].location.needsReview) throw new Error(JSON.stringify(beach.media));
     if (beach.places[0]?.name !== 'Guess for Beach Day') throw new Error(JSON.stringify(beach.places));
     if (!manifest().rows['2024-09-21'].text.includes('Guess for Beach Day')) throw new Error('place not searchable');
-    if (claudeHits.length < 4) throw new Error(`only ${claudeHits.length} Claude calls`);
-    for (const h of claudeHits) {
-      const key = h.headers['x-api-key'] ?? h.headers['authorization']?.replace(/^Bearer /, '');
-      if (key !== 'sk-ant-test-key') throw new Error('key header ' + JSON.stringify(h.headers));
-      if (!h.headers['anthropic-beta']?.includes('server-side-fallback-2026-07-01')) throw new Error('beta header');
-      if (h.body.model !== 'claude-opus-5-5' || h.body.fallbacks !== 'default') throw new Error(JSON.stringify(h.body.model));
-      if (h.body.output_config?.format?.type !== 'json_schema') throw new Error('no schema');
+    if (geminiHits.length < 4) throw new Error(`only ${geminiHits.length} Gemini calls`);
+    for (const h of geminiHits) {
+      if (h.headers['x-goog-api-key'] !== 'test-gemini-key') throw new Error('key header');
+      if (!h.url.includes('/models/gemini-3.8-flash:generateContent')) throw new Error(h.url);
+      if (h.body.generationConfig?.responseMimeType !== 'application/json' || !h.body.generationConfig.responseJsonSchema) throw new Error('no schema');
       if (!h.text.includes('2024: Goa, India')) throw new Error('homes missing');
     }
-    const beachHit = claudeHits.find((h) => h.text.includes('Folder: Beach Day'));
+    const beachHit = geminiHits.find((h) => h.text.includes('Folder: Beach Day'));
     if (!beachHit || beachHit.images !== 1) throw new Error(`beach images ${beachHit?.images}`);
-    if (!beachHit.text.includes('2024-09-20: GPS 15.500, 73.800 (camera GPS)')) throw new Error(beachHit.text);
+    if (!beachHit.text.includes('2024-09-20: Calangute Beach, Calangute, India (camera GPS)')) throw new Error(beachHit.text);
   });
   await page.waitForTimeout(1500);
   await page.screenshot({ path: '/tmp/places-review.png', fullPage: true });
@@ -453,10 +461,10 @@ try {
   await step('places: day page shows the place; a second run asks nothing', async () => {
     await page.goto('http://localhost:8765/day/2024-09-21');
     await page.getByText('📍 Guess for Beach Day').waitFor({ timeout: 15000 });
-    const calls = claudeHits.length;
+    const calls = geminiHits.length;
     await page.goto('http://localhost:8765/places');
     await page.getByText('Every photo has a place or a guess.').waitFor({ timeout: 20000 });
-    if (claudeHits.length !== calls) throw new Error('asked Claude again');
+    if (geminiHits.length !== calls) throw new Error('asked Gemini again');
   });
 
   const real = errors.filter((e) => !/favicon|Download the React DevTools/.test(e));

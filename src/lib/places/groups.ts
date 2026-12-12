@@ -109,20 +109,25 @@ export type PlaceGuess = {
 const coord = (v: number | null | undefined) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 
 /** Stores a guess on every photo in the group that has no location yet. */
-export function applyGuess(entry: Entry, key: string, guess: PlaceGuess): Entry {
+export function applyGuess(
+  entry: Entry,
+  key: string,
+  guess: PlaceGuess,
+  source: 'ai' | 'nearby-day' = 'ai'
+): Entry {
   const confidence = Math.max(0, Math.min(1, guess.confidence));
   const location: MediaLocation = {
     name: guess.name.trim(),
     lat: coord(guess.lat),
     lng: coord(guess.lng),
-    source: 'ai',
+    source,
     confidence,
     note: guess.reason,
     alternatives: guess.alternatives
       .filter((a) => a.name.trim())
       .slice(0, 3)
       .map((a) => ({ name: a.name.trim(), lat: coord(a.lat), lng: coord(a.lng) })),
-    needsReview: confidence < AUTO_ACCEPT || !guess.name.trim(),
+    needsReview: source === 'nearby-day' || confidence < AUTO_ACCEPT || !guess.name.trim(),
   };
   return {
     ...entry,
@@ -183,10 +188,20 @@ export function syncDayPlaces(entry: Entry): Entry {
   return { ...entry, places: [...own, ...fromMedia] };
 }
 
-/** Places known from days near `date` (camera GPS, your answers, sure guesses), for context. */
-export function knownPlacesNear(entries: Entry[], date: DayKey, days = 3): string[] {
+export type NearbyPlace = {
+  date: DayKey;
+  /** Days away from the date asked about. */
+  gap: number;
+  name: string;
+  lat?: number;
+  lng?: number;
+  source: MediaLocation['source'];
+};
+
+/** Places known on days near `date` (camera GPS, your answers, sure guesses), nearest days first. */
+export function nearbyPlaces(entries: Entry[], date: DayKey, days = 3): NearbyPlace[] {
   const center = Date.parse(`${date}T12:00:00Z`);
-  const out: { gap: number; text: string }[] = [];
+  const out: NearbyPlace[] = [];
   const seen = new Set<string>();
   for (const e of entries) {
     const gap = Math.round(Math.abs(Date.parse(`${e.date}T12:00:00Z`) - center) / 86400000);
@@ -194,23 +209,76 @@ export function knownPlacesNear(entries: Entry[], date: DayKey, days = 3): strin
     for (const m of e.media) {
       const loc = m.location;
       if (!loc || loc.needsReview || loc.confidence < AUTO_ACCEPT) continue;
-      const where = loc.name.trim()
-        ? loc.name.trim()
-        : typeof loc.lat === 'number' && typeof loc.lng === 'number'
-          ? `GPS ${loc.lat.toFixed(3)}, ${loc.lng.toFixed(3)}`
-          : '';
-      if (!where) continue;
-      const id = `${e.date}|${where}`;
+      const hasCoords = typeof loc.lat === 'number' && typeof loc.lng === 'number';
+      const name = loc.name.trim() || (hasCoords ? `GPS ${loc.lat!.toFixed(3)}, ${loc.lng!.toFixed(3)}` : '');
+      if (!name) continue;
+      const id = `${e.date}|${name}`;
       if (seen.has(id)) continue;
       seen.add(id);
-      const how = loc.source === 'camera' ? 'camera GPS' : loc.source === 'you' ? 'confirmed by you' : 'guessed';
-      out.push({ gap, text: `${e.date}: ${where} (${how})` });
+      out.push({ date: e.date, gap, name, lat: loc.lat, lng: loc.lng, source: loc.source });
     }
   }
-  return out
-    .sort((a, b) => a.gap - b.gap)
+  return out.sort((a, b) => a.gap - b.gap || a.date.localeCompare(b.date));
+}
+
+/** Places known from days near `date`, one line each, for Gemini. */
+export function knownPlacesNear(entries: Entry[], date: DayKey, days = 3): string[] {
+  return nearbyPlaces(entries, date, days)
     .slice(0, 12)
-    .map((o) => o.text);
+    .map((p) => {
+      const how = p.source === 'camera' ? 'camera GPS' : p.source === 'you' ? 'confirmed by you' : 'guessed';
+      return `${p.date}: ${p.name} (${how})`;
+    });
+}
+
+/**
+ * Without AI: suggests the place you were at on the nearest day, for you to confirm. Only named places are
+ * offered; an empty name means there is nothing to suggest and you type the place.
+ */
+export function suggestFromNearby(entries: Entry[], date: DayKey): PlaceGuess {
+  const named = nearbyPlaces(entries, date).filter((p) => !p.name.startsWith('GPS '));
+  const names: NearbyPlace[] = [];
+  for (const p of named) if (!names.some((n) => n.name === p.name)) names.push(p);
+  const [best, ...rest] = names;
+  if (!best) return { name: '', lat: null, lng: null, confidence: 0, reason: '', alternatives: [] };
+  const when = best.gap === 0 ? 'the same day' : best.date;
+  return {
+    name: best.name,
+    lat: best.lat ?? null,
+    lng: best.lng ?? null,
+    confidence: best.gap === 0 ? 0.6 : 0.4,
+    reason: `You were here on ${when}.`,
+    alternatives: rest.slice(0, 3).map((p) => ({ name: p.name, lat: p.lat ?? null, lng: p.lng ?? null })),
+  };
+}
+
+/** Photos that have GPS but no place name yet, grouped by a grid cell of about 100 m. */
+export function unnamedGpsCells(entries: Entry[]): Map<string, { lat: number; lng: number }> {
+  const cells = new Map<string, { lat: number; lng: number }>();
+  for (const e of entries)
+    for (const m of e.media) {
+      const loc = m.location;
+      if (!loc || loc.name.trim() || typeof loc.lat !== 'number' || typeof loc.lng !== 'number') continue;
+      const key = cellKey(loc.lat, loc.lng);
+      if (!cells.has(key)) cells.set(key, { lat: loc.lat, lng: loc.lng });
+    }
+  return cells;
+}
+
+export const cellKey = (lat: number, lng: number) => `${lat.toFixed(3)},${lng.toFixed(3)}`;
+
+/** Fills in place names on photos with GPS, from names found per grid cell. */
+export function applyNames(entry: Entry, names: Map<string, string>): { entry: Entry; named: number } {
+  let named = 0;
+  const media = entry.media.map((m) => {
+    const loc = m.location;
+    if (!loc || loc.name.trim() || typeof loc.lat !== 'number' || typeof loc.lng !== 'number') return m;
+    const name = names.get(cellKey(loc.lat, loc.lng));
+    if (!name) return m;
+    named++;
+    return { ...m, location: { ...loc, name } };
+  });
+  return { entry: named ? { ...entry, media } : entry, named };
 }
 
 export type PlaceStats = { photos: number; located: number; missing: number; review: number };

@@ -64,7 +64,7 @@ function ReviewCard({
           Best guess: <ThemedText type="smallBold">{guess.name}</ThemedText> ({pct}% sure)
         </ThemedText>
       ) : (
-        <ThemedText>Claude couldn’t tell where this was.</ThemedText>
+        <ThemedText>Couldn’t tell where this was. Type the place below.</ThemedText>
       )}
       {guess?.note ? (
         <ThemedText type="small" themeColor="textSecondary">
@@ -150,7 +150,7 @@ export default function PlacesScreen() {
     setError(null);
     setResult(null);
     signal.current = { cancelled: false };
-    setProgress({ phase: 'nearby', groupsDone: 0, groupsTotal: 0, filled: 0, guessed: 0, review: 0 });
+    setProgress({ phase: 'nearby', done: 0, total: 0, filled: 0, named: 0, guessed: 0, review: 0 });
     try {
       const res = await findPlaces({
         archive,
@@ -188,9 +188,10 @@ export default function PlacesScreen() {
       <Stack.Screen options={{ title: 'Places' }} />
       <ThemedText type="subtitle">Where were your photos taken?</ThemedText>
       <ThemedText type="small" themeColor="textSecondary">
-        Places come from the camera’s GPS first. Photos without GPS borrow it from a photo taken around the same
-        time. For the rest, Claude looks at a few photos from each event and the folder names, and asks you when
-        it isn’t sure. Your photos in Drive are not changed.
+        Places come from the camera’s GPS first, named with OpenStreetMap. Photos without GPS borrow it from a
+        photo taken around the same time. For the rest, Gemini looks at a few photos from each event and the
+        folder names, and asks you when it isn’t sure. Without a Gemini key, you get a suggestion from nearby
+        days to confirm instead. Your photos in Drive are not changed.
       </ThemedText>
 
       {!entries ? (
@@ -217,18 +218,18 @@ export default function PlacesScreen() {
 
       {settings ? (
         <Card>
-          <ThemedText type="smallBold">Claude key</ThemedText>
+          <ThemedText type="smallBold">Gemini key (free, optional)</ThemedText>
           {editing ? (
             <>
               <ThemedText type="small" themeColor="textSecondary">
-                Guessing places from photos uses Claude, Anthropic’s AI. Create an API key at
-                console.anthropic.com (API keys) and paste it here. It is kept only on this device and sent only
-                to Anthropic. Each event sends up to 4 small copies of its photos; Anthropic bills your key for
-                each guess.
+                Guessing places from photos uses Google’s Gemini on its free tier. Get a free key at
+                aistudio.google.com (Get API key) and paste it here; no card needed. It is kept only on this
+                device and sent only to Google. Each event sends up to 4 small copies of its photos. The free tier
+                allows a limited number of guesses a day: if it runs out, run it again the next day.
               </ThemedText>
               <Field
-                label="Anthropic API key"
-                placeholder="sk-ant-…"
+                label="Gemini API key"
+                placeholder="AIza…"
                 value={draft.apiKey}
                 onChangeText={(apiKey) => setDraft((d) => ({ ...d, apiKey }))}
                 secureTextEntry
@@ -268,7 +269,7 @@ export default function PlacesScreen() {
       {entries && !running ? (
         <Row>
           <Button
-            label={settings?.apiKey ? 'Find places' : 'Fill in from camera GPS only'}
+            label={settings?.apiKey ? 'Find places' : 'Find places (no AI)'}
             variant="primary"
             onPress={run}
             disabled={!stats || stats.missing === 0}
@@ -290,11 +291,14 @@ export default function PlacesScreen() {
                 ? 'Saving to your diary…'
                 : progress.phase === 'nearby'
                   ? 'Copying camera GPS to nearby photos…'
-                  : `Looking at event ${Math.min(progress.groupsDone + 1, progress.groupsTotal)} of ${progress.groupsTotal}…`}
+                  : progress.phase === 'naming'
+                    ? `Naming GPS spots ${Math.min(progress.done + 1, progress.total)} of ${progress.total}…`
+                    : `Looking at event ${Math.min(progress.done + 1, progress.total)} of ${progress.total}…`}
             </ThemedText>
           </Row>
           <ThemedText type="small" themeColor="textSecondary">
-            {progress.filled} filled from camera GPS · {progress.guessed} guessed · {progress.review} to check.
+            {progress.filled} filled from camera GPS · {progress.named} named · {progress.guessed} guessed ·{' '}
+            {progress.review} to check.
             Keep this page open; what’s done is saved as it goes.
           </ThemedText>
           <Button label="Stop" onPress={() => (signal.current.cancelled = true)} />
@@ -305,15 +309,16 @@ export default function PlacesScreen() {
         <Card>
           <ThemedText type="smallBold">
             {result.stoppedEarly ? 'Stopped. ' : 'Done. '}
-            {result.filled} {result.filled === 1 ? 'photo' : 'photos'} filled from camera GPS, {result.guessed}{' '}
-            {result.guessed === 1 ? 'event' : 'events'} guessed.
+            {result.filled} {result.filled === 1 ? 'photo' : 'photos'} filled from camera GPS, {result.named} named,{' '}
+            {result.guessed} {result.guessed === 1 ? 'event' : 'events'} guessed.
           </ThemedText>
           {result.review ? (
             <ThemedText type="small" themeColor="textSecondary">
               {result.review} {result.review === 1 ? 'guess needs' : 'guesses need'} a quick check below.
             </ThemedText>
           ) : null}
-          {result.groupsDone < result.groupsTotal || result.stoppedEarly ? (
+          {result.notice ? <ThemedText type="small">{result.notice}</ThemedText> : null}
+          {result.done < result.total || result.stoppedEarly ? (
             <ThemedText type="small" themeColor="textSecondary">
               Run it again any time to carry on from where it stopped.
             </ThemedText>
@@ -340,6 +345,9 @@ export default function PlacesScreen() {
       ) : null}
 
       <Button label="Open calendar" onPress={() => router.replace('/calendar')} />
+      <ThemedText type="small" themeColor="textSecondary">
+        Place names © OpenStreetMap contributors.
+      </ThemedText>
     </Screen>
   );
 }

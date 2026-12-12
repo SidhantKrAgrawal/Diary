@@ -1,9 +1,12 @@
-// Asks Claude where a group of photos was taken, from the photos themselves and their folder names.
-import Anthropic from '@anthropic-ai/sdk';
-
+// Asks Google Gemini (free tier) where a group of photos was taken, from the photos and their folder names.
+// Uses the Gemini API's generateContent REST endpoint with a free API key from Google AI Studio.
 import type { PlaceGuess } from './groups';
 
-export const PLACE_MODEL = 'claude-opus-5-5';
+/** A Flash model on the Gemini API free tier. Free limits are per minute and per day. */
+export const PLACE_MODEL = 'gemini-3.8-flash';
+const ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${PLACE_MODEL}:generateContent`;
+/** Spacing between requests, to stay under the free tier's requests-per-minute limit. */
+export const REQUEST_GAP_MS = 7000;
 
 const SYSTEM = `You help someone put the photos in their private diary on a map. You get one group of photos from one day, usually one event, and work out where they were taken.
 
@@ -17,40 +20,27 @@ confidence is a number from 0 to 1:
 - 0.4 to 0.75: a reasonable guess the person should confirm.
 - below 0.4: little to go on.
 
-place is the name to show, for example "India Gate, New Delhi, India" or "Bhubaneswar, Odisha, India". Use an empty string only when you cannot place the photos at all. lat and lng are for that place, or null when place is empty. reason is one short sentence for the person, naming the clue you relied on. alternatives lists up to three other likely places, most likely first, or is empty.`;
+place is the name to show, for example "India Gate, New Delhi, India" or "Bhubaneswar, Odisha, India". Use an empty string only when you cannot place the photos at all. lat and lng are for that place (0 when place is empty). reason is one short sentence for the person, naming the clue you relied on. alternatives lists up to three other likely places, most likely first, or is empty.`;
 
-const COORD = { anyOf: [{ type: 'number' }, { type: 'null' }] };
+const PLACE = {
+  type: 'object',
+  properties: { place: { type: 'string' }, lat: { type: 'number' }, lng: { type: 'number' } },
+  required: ['place', 'lat', 'lng'],
+};
 
 const SCHEMA = {
   type: 'object',
   properties: {
-    place: { type: 'string' },
-    lat: COORD,
-    lng: COORD,
+    ...PLACE.properties,
     confidence: { type: 'number' },
     reason: { type: 'string' },
-    alternatives: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: { place: { type: 'string' }, lat: COORD, lng: COORD },
-        required: ['place', 'lat', 'lng'],
-        additionalProperties: false,
-      },
-    },
+    alternatives: { type: 'array', items: PLACE },
   },
   required: ['place', 'lat', 'lng', 'confidence', 'reason', 'alternatives'],
-  additionalProperties: false,
 };
 
-type RawGuess = {
-  place: string;
-  lat: number | null;
-  lng: number | null;
-  confidence: number;
-  reason: string;
-  alternatives: { place: string; lat: number | null; lng: number | null }[];
-};
+type RawPlace = { place?: string; lat?: number; lng?: number };
+type RawGuess = RawPlace & { confidence?: number; reason?: string; alternatives?: RawPlace[] };
 
 export type GuessInput = {
   date: string;
@@ -65,24 +55,20 @@ export type GuessInput = {
   images: string[];
 };
 
-/** Thrown when Anthropic does not accept the API key, so the run can stop and say so. */
+/** Thrown when Google does not accept the API key, so the run can stop and say so. */
 export class BadKeyError extends Error {
   constructor() {
-    super('Anthropic did not accept the API key. Check it under “Claude key” and try again.');
+    super('Google did not accept the Gemini API key. Check it under “Gemini key” and try again.');
     this.name = 'BadKeyError';
   }
 }
 
-const clients = new Map<string, Anthropic>();
-
-function clientFor(apiKey: string): Anthropic {
-  let client = clients.get(apiKey);
-  if (!client) {
-    // The app has no server: the key is your own, typed into this device, and only sent to Anthropic.
-    client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true, maxRetries: 3 });
-    clients.set(apiKey, client);
+/** Thrown when the free tier's daily limit is used up. What was done is saved; run again tomorrow. */
+export class QuotaError extends Error {
+  constructor() {
+    super('Today’s free Gemini limit is used up. What’s done is saved: run Find places again tomorrow to carry on.');
+    this.name = 'QuotaError';
   }
-  return client;
 }
 
 function describe(input: GuessInput): string {
@@ -101,52 +87,68 @@ function describe(input: GuessInput): string {
   return lines.filter(Boolean).join('\n\n');
 }
 
-/** Returns Claude's guess, or null when it could not answer. */
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const coord = (v: unknown, place: string) => (place && typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+async function post(apiKey: string, body: unknown): Promise<Response> {
+  return fetch(ENDPOINT, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+    body: JSON.stringify(body),
+  });
+}
+
+/** Returns Gemini's guess, or null when it could not answer. */
 export async function guessPlace(apiKey: string, input: GuessInput): Promise<PlaceGuess | null> {
-  let res;
-  try {
-    res = await clientFor(apiKey).beta.messages.create({
-      model: PLACE_MODEL,
-      max_tokens: 8000,
-      // If Claude Opus 5.5 declines, the API retries the same request on a fallback model.
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
-      output_config: { effort: 'medium', format: { type: 'json_schema', schema: SCHEMA } },
-      system: SYSTEM,
-      messages: [
-        {
-          role: 'user',
-          content: [
-            ...input.images.map((data) => ({
-              type: 'image' as const,
-              source: { type: 'base64' as const, media_type: 'image/jpeg' as const, data },
-            })),
-            { type: 'text' as const, text: describe(input) },
-          ],
-        },
-      ],
-    });
-  } catch (e) {
-    if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) {
-      throw new BadKeyError();
-    }
-    throw e;
+  const body = {
+    systemInstruction: { parts: [{ text: SYSTEM }] },
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          ...input.images.map((data) => ({ inlineData: { mimeType: 'image/jpeg', data } })),
+          { text: describe(input) },
+        ],
+      },
+    ],
+    generationConfig: { responseMimeType: 'application/json', responseJsonSchema: SCHEMA },
+  };
+
+  let res = await post(apiKey, body);
+  // Per-minute limit: wait a minute and try once more. A second refusal means the daily limit.
+  if (res.status === 429) {
+    await wait(61000);
+    res = await post(apiKey, body);
+    if (res.status === 429) throw new QuotaError();
   }
-  if (res.stop_reason === 'refusal' || res.stop_reason === 'max_tokens') return null;
-  const text = res.content.find((b) => b.type === 'text');
-  if (!text || text.type !== 'text') return null;
+  if (res.status === 400 || res.status === 401 || res.status === 403) {
+    const text = await res.text();
+    if (/API key|API_KEY|PERMISSION_DENIED|UNAUTHENTICATED/i.test(text) || res.status !== 400) throw new BadKeyError();
+    throw new Error(`Gemini request failed (400): ${text.slice(0, 200)}`);
+  }
+  if (!res.ok) throw new Error(`Gemini request failed (${res.status}).`);
+
+  const json = (await res.json()) as {
+    candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[];
+  };
+  const candidate = json.candidates?.[0];
+  if (!candidate || candidate.finishReason === 'SAFETY') return null;
+  const text = (candidate.content?.parts ?? []).map((p) => p.text ?? '').join('');
   let raw: RawGuess;
   try {
-    raw = JSON.parse(text.text) as RawGuess;
+    raw = JSON.parse(text) as RawGuess;
   } catch {
     return null;
   }
+  const name = (raw.place ?? '').trim();
   return {
-    name: raw.place ?? '',
-    lat: raw.lat,
-    lng: raw.lng,
+    name,
+    lat: coord(raw.lat, name),
+    lng: coord(raw.lng, name),
     confidence: Number(raw.confidence) || 0,
     reason: raw.reason ?? '',
-    alternatives: (raw.alternatives ?? []).map((a) => ({ name: a.place, lat: a.lat, lng: a.lng })),
+    alternatives: (raw.alternatives ?? [])
+      .filter((a) => (a.place ?? '').trim())
+      .map((a) => ({ name: (a.place ?? '').trim(), lat: coord(a.lat, 'x'), lng: coord(a.lng, 'x') })),
   };
 }

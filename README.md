@@ -38,12 +38,14 @@ MVP. Working:
   picks for an hour); the original stays in Google Photos.
 - **Find places** (Calendar tab): works out where each photo was taken and adds the places to the
   day (shown under the title and searchable). In order: the camera's GPS; GPS copied from a photo
-  taken in the same folder or within three hours; then Claude (`claude-opus-5-5`) looks at up to 4
-  small copies of each event's photos plus the folder names, nearby days' places and where you lived.
-  Guesses under 75% sure wait for you to confirm with one tap or type the place. Photos in Drive are
-  never changed. Claude needs your own Anthropic API key (console.anthropic.com > API keys), typed in
-  on that screen and kept only on that device; never put it in `.env` or the repo. Requests turn on
-  the API's server-side refusal fallback (`fallbacks: "default"`).
+  taken in the same folder or within three hours; GPS spots named with OpenStreetMap's free
+  Nominatim service (one lookup a second, cached on the device); then Google Gemini
+  (`gemini-3.8-flash`, free tier) looks at up to 4 small copies of each event's photos plus the
+  folder names, nearby days' places and where you lived. Guesses under 75% sure wait for you to
+  confirm with one tap or type the place. Without a Gemini key, events without GPS get a suggestion
+  from nearby days to confirm instead. Photos in Drive are never changed. The free key comes from
+  aistudio.google.com and is typed in on that screen, kept only on that device; never put it in
+  `.env` or the repo. When the free daily limit runs out, the run stops and carries on next time.
 
 Planned next (see the build plan): fixing dates and places on photos.google.com itself, suggested
 photos from today's camera roll, reminders, transcription.
@@ -72,7 +74,7 @@ Checks: `npm run typecheck`, `npm run lint`, `npm test` (date and place rules), 
 | `src/lib/auth/` | Google sign-in for phones (`google.ts`) and web (`google.web.ts`) |
 | `src/lib/media-io*.ts` | Platform-specific upload and media cache |
 | `src/lib/import/` | Folder importer (`folder-dates.ts` date rules) and Google Photos picker |
-| `src/lib/places/` | Places: rules (`groups.ts`), Claude guesses (`ai.ts`), the run (`run.ts`) |
+| `src/lib/places/` | Places: rules (`groups.ts`), Gemini guesses (`ai.ts`), OpenStreetMap names (`geocode.ts`), the run (`run.ts`) |
 | `src/lib/types.ts` | Data model (`Entry`, `MediaItem`, `ManifestRow`) |
 
 ## Deploy the web app

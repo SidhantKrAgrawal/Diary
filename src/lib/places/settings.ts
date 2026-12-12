@@ -1,7 +1,7 @@
 // Location AI settings, kept only on this device.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-const KEY = 'life-archive.anthropic-key';
+const KEY = 'life-archive.gemini-key';
 const HOMES = 'life-archive.places-lived';
 
 export type PlaceSettings = { apiKey: string; homes: string };

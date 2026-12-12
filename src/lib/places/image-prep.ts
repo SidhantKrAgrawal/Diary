@@ -1,4 +1,4 @@
-// Phones: downloads a photo from Drive into the cache and shrinks it to a small JPEG for Claude.
+// Phones: downloads a photo from Drive into the cache and shrinks it to a small JPEG for Gemini.
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 
 import { getAccessToken } from '../auth/google';

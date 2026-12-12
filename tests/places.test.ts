@@ -11,8 +11,12 @@ import {
   knownPlacesNear,
   placeStats,
   reviewQueue,
+  applyNames,
+  cellKey,
   samplePhotos,
+  suggestFromNearby,
   syncDayPlaces,
+  unnamedGpsCells,
 } from '../src/lib/places/groups.ts';
 import type { Entry, MediaItem } from '../src/lib/types.ts';
 
@@ -128,4 +132,34 @@ test('samples photos spread across a big group', () => {
     samplePhotos(group).map((m) => m.id),
     ['p0', 'p5', 'p10', 'p15']
   );
+});
+
+test('GPS spots are looked up once per ~100 m cell and named on every photo there', () => {
+  const a = entry('2024-09-20', [
+    photo('a', { location: { ...GPS } }),
+    photo('b', { location: { ...GPS, lat: 20.3501, source: 'nearby', confidence: 0.9 } }),
+    photo('c', { location: { ...GPS, name: 'Already named' } }),
+  ]);
+  const cells = unnamedGpsCells([a]);
+  assert.deepEqual([...cells.keys()], ['20.350,85.820']);
+  const { entry: out, named } = applyNames(a, new Map([[cellKey(20.35, 85.82), 'KIIT University, Bhubaneswar, India']]));
+  assert.equal(named, 2);
+  assert.deepEqual(
+    out.media.map((m) => m.location?.name),
+    ['KIIT University, Bhubaneswar, India', 'KIIT University, Bhubaneswar, India', 'Already named']
+  );
+});
+
+test('without AI, an event is offered the nearest named place to confirm', () => {
+  const sameDay = entry('2024-09-16', [photo('x', { location: { ...GPS, name: 'Campus' } })]);
+  const before = entry('2024-09-14', [photo('y', { location: { ...GPS, name: 'Puri Beach' } })]);
+  const guess = suggestFromNearby([before, sameDay], '2024-09-16');
+  assert.equal(guess.name, 'Campus');
+  assert.equal(guess.reason, 'You were here on the same day.');
+  assert.deepEqual(guess.alternatives.map((a) => a.name), ['Puri Beach']);
+
+  const e = entry('2024-09-16', [photo('z', { folderPath: 'Party' })]);
+  const out = applyGuess(e, groupKey(e.date, 'Party'), guess, 'nearby-day');
+  assert.equal(out.media[0].location?.needsReview, true);
+  assert.equal(suggestFromNearby([], '2024-09-16').name, '');
 });

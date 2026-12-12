@@ -1,4 +1,4 @@
-// Browser: loads a photo from Drive and shrinks it to a small JPEG for Claude.
+// Browser: loads a photo from Drive and shrinks it to a small JPEG for Gemini.
 import { authedFetch, mediaUrl } from '../drive';
 
 const MAX_SIDE = 1024;

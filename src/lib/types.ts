@@ -41,9 +41,10 @@ export type MediaItem = {
 /**
  * How a location was found:
  * camera: GPS saved by the camera. nearby: copied from a camera photo taken close in time.
- * ai: guessed by Claude from the photos and folder names. you: confirmed or typed by you.
+ * ai: guessed by Gemini from the photos and folder names. nearby-day: suggested from a place you were at on
+ * a nearby day (always waits for you to confirm). you: confirmed or typed by you.
  */
-export type LocationSource = 'camera' | 'nearby' | 'ai' | 'you';
+export type LocationSource = 'camera' | 'nearby' | 'ai' | 'nearby-day' | 'you';
 
 export type MediaLocation = {
   /** Readable place, for example "India Gate, New Delhi, India". May be empty for raw GPS. */
