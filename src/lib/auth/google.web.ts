@@ -3,7 +3,7 @@
 import { DRIVE_FILE_SCOPE, GOOGLE_WEB_CLIENT_ID } from '../config';
 import { AuthRequiredError, type AuthUser } from './types';
 
-type TokenResponse = { access_token?: string; expires_in?: number; error?: string };
+type TokenResponse = { access_token?: string; expires_in?: number; error?: string; scope?: string };
 type TokenClient = { requestAccessToken: (overrides?: { prompt?: string }) => void };
 type GoogleOAuth2 = {
   initTokenClient: (config: {
@@ -21,8 +21,23 @@ declare global {
   }
 }
 
-const SCOPES = ['openid', 'email', 'profile', DRIVE_FILE_SCOPE].join(' ');
+const BASE_SCOPES = ['openid', 'email', 'profile', DRIVE_FILE_SCOPE];
 const STORAGE_KEY = 'life-archive.web-token';
+// Extra permissions the person has granted (such as Drive read access for the importer), kept so
+// later token refreshes ask for the same set.
+const EXTRA_SCOPES_KEY = 'life-archive.extra-scopes';
+
+function extraScopes(): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(EXTRA_SCOPES_KEY) ?? '[]') as string[];
+  } catch {
+    return [];
+  }
+}
+
+function scopeString(): string {
+  return [...BASE_SCOPES, ...extraScopes()].join(' ');
+}
 const EXPIRY_MARGIN_MS = 60 * 1000;
 
 type Stored = { token: string; expiresAt: number; user: AuthUser };
@@ -56,7 +71,9 @@ function readStored(): Stored | null {
   }
 }
 
-function requestToken(prompt: string): Promise<{ token: string; expiresAt: number }> {
+function requestToken(
+  prompt: string
+): Promise<{ token: string; expiresAt: number; scope: string }> {
   if (!GOOGLE_WEB_CLIENT_ID) {
     return Promise.reject(
       new Error('Missing EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID. See docs/google-cloud-setup.md.')
@@ -67,7 +84,7 @@ function requestToken(prompt: string): Promise<{ token: string; expiresAt: numbe
       new Promise((resolve, reject) => {
         const client = window.google!.accounts.oauth2.initTokenClient({
           client_id: GOOGLE_WEB_CLIENT_ID,
-          scope: SCOPES,
+          scope: scopeString(),
           callback: (res) => {
             if (res.error || !res.access_token) {
               reject(new AuthRequiredError(res.error ?? 'Sign-in was cancelled.'));
@@ -76,6 +93,7 @@ function requestToken(prompt: string): Promise<{ token: string; expiresAt: numbe
             resolve({
               token: res.access_token,
               expiresAt: Date.now() + (res.expires_in ?? 3600) * 1000,
+              scope: res.scope ?? '',
             });
           },
           error_callback: (err) => reject(new AuthRequiredError(`Sign-in ${err.type}.`)),
@@ -132,4 +150,27 @@ export async function getAccessToken(): Promise<string> {
 export async function invalidateAccessToken(): Promise<void> {
   const stored = readStored();
   if (stored) sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ ...stored, expiresAt: 0 }));
+}
+
+/** Asks for an extra permission (such as read access to all of Drive). Returns true if granted. */
+export async function requestScope(scope: string): Promise<boolean> {
+  const before = extraScopes();
+  if (!before.includes(scope)) localStorage.setItem(EXTRA_SCOPES_KEY, JSON.stringify([...before, scope]));
+  try {
+    const { token, expiresAt, scope: granted } = await requestToken('consent');
+    if (!granted.split(' ').includes(scope)) {
+      localStorage.setItem(EXTRA_SCOPES_KEY, JSON.stringify(before));
+      return false;
+    }
+    const stored = readStored();
+    if (stored) sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ ...stored, token, expiresAt }));
+    return true;
+  } catch {
+    localStorage.setItem(EXTRA_SCOPES_KEY, JSON.stringify(before));
+    return false;
+  }
+}
+
+export function hasScope(scope: string): boolean {
+  return extraScopes().includes(scope);
 }

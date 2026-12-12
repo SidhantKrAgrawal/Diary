@@ -55,7 +55,8 @@ export function isEntryEmpty(e: Entry): boolean {
 
 function rowFor(entry: Entry, entryFileId: string, dayFolderId: string): ManifestRow {
   const promptText = Object.values(entry.prompts).filter(Boolean).join('\n');
-  const text = [entry.title, entry.body, promptText, entry.tags.join(' '), entry.people.join(' ')]
+  const placeText = entry.places.map((p) => p.name).filter(Boolean).join(' ');
+  const text = [entry.title, entry.body, promptText, entry.tags.join(' '), entry.people.join(' '), placeText]
     .filter(Boolean)
     .join('\n')
     .slice(0, MAX_SEARCH_TEXT);
@@ -219,6 +220,46 @@ export class Archive {
     });
   }
 
+  /**
+   * Saves many entries (used by the importer), then writes the manifest once at the end.
+   * Each entry is written as soon as it is ready, so an interrupted import keeps what it finished.
+   */
+  saveEntries(
+    entries: Entry[],
+    rows: Record<DayKey, ManifestRow>,
+    onProgress?: (done: number) => void
+  ): Promise<Manifest> {
+    return this.enqueue(async () => {
+      const written: { entry: Entry; fileId: string; folderId: string }[] = [];
+      const flush = async () => {
+        const manifest = await this.loadManifest();
+        for (const w of written) manifest.rows[w.entry.date] = rowFor(w.entry, w.fileId, w.folderId);
+        manifest.updatedAt = new Date().toISOString();
+        await drive.updateJson(this.manifestFileId!, manifest);
+        await writeCache(cacheKey.manifest(this.email), manifest);
+        return manifest;
+      };
+      try {
+        for (const [i, e] of entries.entries()) {
+          const saved: Entry = { ...e, updatedAt: new Date().toISOString() };
+          const row = rows[saved.date];
+          const folderId = await this.dayFolder(saved.date, row?.dayFolderId);
+          let fileId = row?.entryFileId ?? (await drive.findChild(ENTRY_FILE_NAME, folderId));
+          if (fileId) await drive.updateJson(fileId, saved);
+          else fileId = await drive.createJson(ENTRY_FILE_NAME, folderId, saved);
+          await writeCache(cacheKey.entry(this.email, saved.date), saved);
+          written.push({ entry: saved, fileId, folderId });
+          onProgress?.(i + 1);
+          // Save progress to the manifest every 50 days so a long import can be resumed.
+          if (written.length % 50 === 0) await flush();
+        }
+      } finally {
+        if (written.length) await flush();
+      }
+      return this.loadManifest();
+    });
+  }
+
   /** Uploads media into the day's Drive folder and returns the new media items. */
   async uploadMedia(
     date: DayKey,
@@ -252,8 +293,12 @@ export class Archive {
     return added;
   }
 
-  /** Moves a media file to the Drive bin. The caller removes it from the entry and saves. */
+  /**
+   * Moves a media file the app uploaded to the Drive bin. Linked files (your own imported photos) are
+   * never touched: the caller just removes the link from the entry.
+   */
   async trashMedia(item: MediaItem): Promise<void> {
+    if (item.linked) return;
     await drive.trashFile(item.driveFileId);
   }
 }

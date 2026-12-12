@@ -29,9 +29,24 @@ MVP. Working:
 - Calendar, timeline, "on this day", search (title, text, tags, people; typo-tolerant)
 - Remove media (moves it to the Drive bin, recoverable for 30 days)
 - Offline reading of recently opened days from a local cache
+- **Import photo folders** (Calendar tab): links the photos already in your Drive folders to the
+  right days without copying or moving them. Dates come from your folder names
+  (`2024 / 9 - Sept / 16th - ECell Team Lunch`), then the camera date, then dates in file names
+  (`IMG-20240916-WA0008.jpg`). Folders it can't date are listed so you can type a date.
+- **Import from Google Photos**: pick photos in Google Photos; each goes to the day it was taken,
+  skipping ones already in the diary. A 2048 px preview is saved to Drive (Google only lets apps read
+  picks for an hour); the original stays in Google Photos.
+- **Find places** (Calendar tab): works out where each photo was taken and adds the places to the
+  day (shown under the title and searchable). In order: the camera's GPS; GPS copied from a photo
+  taken in the same folder or within three hours; then Claude (`claude-opus-5-5`) looks at up to 4
+  small copies of each event's photos plus the folder names, nearby days' places and where you lived.
+  Guesses under 75% sure wait for you to confirm with one tap or type the place. Photos in Drive are
+  never changed. Claude needs your own Anthropic API key (console.anthropic.com > API keys), typed in
+  on that screen and kept only on that device; never put it in `.env` or the repo. Requests turn on
+  the API's server-side refusal fallback (`fallbacks: "default"`).
 
-Planned next (see the build plan): suggested photos from today's camera roll, Google Photos import,
-importing shared trip photos by date range, location and weather, reminders, transcription.
+Planned next (see the build plan): fixing dates and places on photos.google.com itself, suggested
+photos from today's camera roll, reminders, transcription.
 
 ## Run it
 
@@ -43,7 +58,8 @@ importing shared trip photos by date range, location and weather, reminders, tra
    `npx eas-cli@latest build --profile development --platform android` (or `ios`), install it, then
    `npx expo start`.
 
-Checks: `npx tsc --noEmit` and `npx eslint .`
+Checks: `npm run typecheck`, `npm run lint`, `npm test` (date and place rules), and the browser test
+`npm run test:e2e -- /tmp/la-dist photo.jpg` after `npx expo export --platform web --output-dir /tmp/la-dist`.
 
 ## Code map
 
@@ -55,6 +71,8 @@ Checks: `npx tsc --noEmit` and `npx eslint .`
 | `src/lib/drive.ts` | Small Google Drive REST client |
 | `src/lib/auth/` | Google sign-in for phones (`google.ts`) and web (`google.web.ts`) |
 | `src/lib/media-io*.ts` | Platform-specific upload and media cache |
+| `src/lib/import/` | Folder importer (`folder-dates.ts` date rules) and Google Photos picker |
+| `src/lib/places/` | Places: rules (`groups.ts`), Claude guesses (`ai.ts`), the run (`run.ts`) |
 | `src/lib/types.ts` | Data model (`Entry`, `MediaItem`, `ManifestRow`) |
 
 ## Deploy the web app

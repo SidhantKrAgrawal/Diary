@@ -22,6 +22,9 @@ function Gate() {
     <Stack screenOptions={{ headerShown: false }}>
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="day/[date]" options={{ headerShown: true, title: '' }} />
+      <Stack.Screen name="import" options={{ headerShown: true, title: 'Import' }} />
+      <Stack.Screen name="import-photos" options={{ headerShown: true, title: 'Import' }} />
+      <Stack.Screen name="places" options={{ headerShown: true, title: 'Places' }} />
     </Stack>
   );
 }

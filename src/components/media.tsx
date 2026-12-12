@@ -57,6 +57,8 @@ export function MediaViewer({ item, onClose }: { item: MediaItem | null; onClose
   );
 }
 
+const PAGE = 24;
+
 export function MediaGrid({
   items,
   onRemove,
@@ -66,7 +68,9 @@ export function MediaGrid({
 }) {
   const theme = useTheme();
   const [open, setOpen] = useState<MediaItem | null>(null);
-  const visual = items.filter((m) => m.kind !== 'audio');
+  const [showAll, setShowAll] = useState(false);
+  const allVisual = items.filter((m) => m.kind !== 'audio');
+  const visual = showAll ? allVisual : allVisual.slice(0, PAGE);
   if (visual.length === 0) return null;
   return (
     <>
@@ -93,6 +97,13 @@ export function MediaGrid({
           </Pressable>
         ))}
       </View>
+      {allVisual.length > visual.length ? (
+        <Button
+          label={`Show all ${allVisual.length}`}
+          onPress={() => setShowAll(true)}
+          style={{ alignSelf: 'flex-start' }}
+        />
+      ) : null}
       {onRemove ? (
         <ThemedText type="small" themeColor="textSecondary">
           Tap to view. Long-press to remove.

@@ -84,3 +84,18 @@ export async function invalidateAccessToken(token: string): Promise<void> {
     // Not fatal: the next getTokens call will try again.
   }
 }
+
+/** Asks for an extra permission (such as read access to all of Drive). Returns true if granted. */
+export async function requestScope(scope: string): Promise<boolean> {
+  ensureConfigured();
+  const current = GoogleSignin.getCurrentUser();
+  if (current?.scopes.includes(scope)) return true;
+  const res = await GoogleSignin.addScopes({ scopes: [scope] });
+  cached = null;
+  return !!res && isSuccessResponse(res) && res.data.scopes.includes(scope);
+}
+
+export function hasScope(scope: string): boolean {
+  ensureConfigured();
+  return GoogleSignin.getCurrentUser()?.scopes.includes(scope) ?? false;
+}

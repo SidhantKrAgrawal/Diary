@@ -11,12 +11,11 @@ You need to do this once. It takes about 15 minutes.
    your archive.
 2. Use the project picker at the top, choose **New project**, name it `Life Archive`, and create it.
 
-## 2. Turn on the Google Drive API
+## 2. Turn on the APIs
 
 1. Go to **APIs & Services → Library**.
 2. Search for **Google Drive API** and click **Enable**.
-
-(The Google Photos Picker API comes later, when we add importing from Google Photos.)
+3. Search for **Google Photos Picker API** and click **Enable** (needed for "Import from Google Photos").
 
 ## 3. Set up Google sign-in (Google Auth Platform)
 
@@ -26,15 +25,18 @@ You need to do this once. It takes about 15 minutes.
    - User support email: your email
    - Audience: **External**
    - Contact email: your email
-3. Under **Data Access**, click **Add or remove scopes** and add
-   `https://www.googleapis.com/auth/drive.file` ("See, edit, create and delete only the specific Google
-   Drive files you use with this app"). Save.
+3. Under **Data Access**, click **Add or remove scopes** and add these, then Save:
+   - `https://www.googleapis.com/auth/drive.file`: the diary's own files (always needed).
+   - `https://www.googleapis.com/auth/drive.readonly`: read your existing photo folders for
+     "Import photo folders". This is a restricted scope, which is fine while the app is in Testing with
+     you as a test user. The app asks for it only when you open the importer.
+   - `https://www.googleapis.com/auth/photospicker.mediaitems.readonly`: "Import from Google Photos".
+     If it isn't in the list, paste it into "Manually add scopes".
 4. Under **Audience**:
    - While you're testing, leave it in **Testing** and add your Gmail address under **Test users**.
      In Testing mode Google signs you out every 7 days.
-   - To stop that, click **Publish app**. With only the `drive.file` scope, this is allowed without a
-     review for personal use; you may see an "unverified app" notice when you sign in, which is fine
-     for your own account.
+   - **Publish app** stays greyed out until the Branding page has a homepage link and a privacy policy
+     link. We'll add those when the website goes live. Until then, Testing mode is fine.
 
 ## 4. Create the sign-in client IDs
 

@@ -32,3 +32,11 @@ export function cachedMediaUri(fileId: string, url: string, token: string): Prom
   }
   return pending;
 }
+
+/** Downloads an authorised URL into memory so it can be uploaded to Drive. */
+export async function downloadForUpload(url: string, token: string, _name: string): Promise<UploadSource> {
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new Error(`Could not download from Google Photos (${res.status}).`);
+  const blob = await res.blob();
+  return { uri: '', blob };
+}

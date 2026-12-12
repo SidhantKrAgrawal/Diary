@@ -188,7 +188,9 @@ export function DayEditor({ date }: { date: DayKey }) {
     const what = item.kind === 'audio' ? 'voice note' : item.kind;
     const ok = await confirm(
       `Remove this ${what}?`,
-      'It moves to the bin in your Google Drive, where you can restore it for 30 days.'
+      item.linked
+        ? 'It is only removed from this day. The original stays in your Drive folder.'
+        : 'It moves to the bin in your Google Drive, where you can restore it for 30 days.'
     );
     if (!ok) return;
     try {
@@ -268,6 +270,11 @@ export function DayEditor({ date }: { date: DayKey }) {
             value={entry.title}
             onChangeText={(title) => update({ title })}
           />
+          {entry.places.some((p) => p.name.trim()) ? (
+            <ThemedText type="small" themeColor="textSecondary">
+              📍 {entry.places.filter((p) => p.name.trim()).map((p) => p.name).join(' · ')}
+            </ThemedText>
+          ) : null}
           <Field
             placeholder="What happened today?"
             multiline

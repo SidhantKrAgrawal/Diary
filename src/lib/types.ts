@@ -3,7 +3,13 @@ export type DayKey = string;
 
 export type MediaKind = 'photo' | 'video' | 'audio';
 
-export type MediaSource = 'camera' | 'gallery' | 'recorder' | 'photos-picker' | 'shared';
+export type MediaSource =
+  | 'camera'
+  | 'gallery'
+  | 'recorder'
+  | 'photos-picker'
+  | 'shared'
+  | 'drive-import';
 
 export type MediaItem = {
   /** Stable id inside the entry. */
@@ -19,11 +25,44 @@ export type MediaItem = {
   caption?: string;
   durationSec?: number;
   source: MediaSource;
+  /**
+   * True when the file is one of your own Drive files that the entry only points to (imported from your
+   * folders). Removing it from the entry never deletes or moves the original.
+   */
+  linked?: boolean;
+  /** Folder path of a linked file, for example "2024/9 - Sept/16th - ECell Team Lunch". */
+  folderPath?: string;
   /** Voice note transcript (later phase). */
   transcript?: string;
+  /** Where the photo or video was taken, and how sure the app is. */
+  location?: MediaLocation;
 };
 
-export type Place = { name: string; lat?: number; lng?: number };
+/**
+ * How a location was found:
+ * camera: GPS saved by the camera. nearby: copied from a camera photo taken close in time.
+ * ai: guessed by Claude from the photos and folder names. you: confirmed or typed by you.
+ */
+export type LocationSource = 'camera' | 'nearby' | 'ai' | 'you';
+
+export type MediaLocation = {
+  /** Readable place, for example "India Gate, New Delhi, India". May be empty for raw GPS. */
+  name: string;
+  lat?: number;
+  lng?: number;
+  source: LocationSource;
+  /** 0 to 1. */
+  confidence: number;
+  /** Short reason for a guess, shown when you review it. */
+  note?: string;
+  /** Other places the guess considered, offered as one-tap answers when you review it. */
+  alternatives?: { name: string; lat?: number; lng?: number }[];
+  /** True while a guess is waiting for you to confirm it. */
+  needsReview?: boolean;
+};
+
+/** A place on the day. `source` is set when the app filled it in from the photos' locations. */
+export type Place = { name: string; lat?: number; lng?: number; source?: LocationSource };
 
 /** Answers to the daily template. All optional. */
 export type Prompts = {

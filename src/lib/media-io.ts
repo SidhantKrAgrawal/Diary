@@ -34,3 +34,13 @@ export async function cachedMediaUri(fileId: string, url: string, token: string)
   if (!file) throw new Error('Download was cancelled.');
   return file.uri;
 }
+
+/** Downloads an authorised URL into the cache so it can be uploaded to Drive. */
+export async function downloadForUpload(url: string, token: string, name: string): Promise<UploadSource> {
+  if (!cacheDir.exists) cacheDir.create({ intermediates: true });
+  const target = new File(cacheDir, `upload-${Date.now()}-${name.replace(/[^\w.-]/g, '_')}`);
+  const task = File.createDownloadTask(url, target, { headers: { Authorization: `Bearer ${token}` } });
+  const file = await task.downloadAsync();
+  if (!file) throw new Error('Download was cancelled.');
+  return { uri: file.uri };
+}

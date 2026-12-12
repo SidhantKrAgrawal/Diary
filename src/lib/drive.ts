@@ -17,7 +17,8 @@ export class DriveError extends Error {
   }
 }
 
-async function authedFetch(url: string, init: RequestInit = {}, retried = false): Promise<Response> {
+/** fetch() with the signed-in Google token, retrying once with a fresh token on 401. */
+export async function authedFetch(url: string, init: RequestInit = {}, retried = false): Promise<Response> {
   const token = await getAccessToken();
   const headers = new Headers(init.headers);
   headers.set('Authorization', `Bearer ${token}`);
@@ -153,4 +154,67 @@ export async function trashFile(fileId: string): Promise<void> {
 
 export function mediaUrl(fileId: string): string {
   return `${API}/files/${encodeURIComponent(fileId)}?alt=media`;
+}
+
+export type DriveItem = {
+  id: string;
+  name: string;
+  mimeType: string;
+  size?: string;
+  createdTime?: string;
+  imageMediaMetadata?: {
+    time?: string;
+    location?: { latitude?: number; longitude?: number };
+  };
+  videoMediaMetadata?: { durationMillis?: string };
+};
+
+export const isFolder = (item: { mimeType: string }) => item.mimeType === FOLDER_MIME;
+
+/** Lists everything directly inside a folder ('root' for My Drive), following every page. */
+export async function listChildren(
+  folderId: string,
+  opts: { foldersOnly?: boolean } = {}
+): Promise<DriveItem[]> {
+  const clauses = [`${quote(folderId)} in parents`, 'trashed = false'];
+  if (opts.foldersOnly) clauses.push(`mimeType = '${FOLDER_MIME}'`);
+  const items: DriveItem[] = [];
+  let pageToken: string | undefined;
+  do {
+    const params = new URLSearchParams({
+      q: clauses.join(' and '),
+      fields:
+        'nextPageToken,files(id,name,mimeType,size,createdTime,imageMediaMetadata(time,location),videoMediaMetadata(durationMillis))',
+      pageSize: '1000',
+      orderBy: 'name',
+      spaces: 'drive',
+    });
+    if (pageToken) params.set('pageToken', pageToken);
+    const res = await authedFetch(`${API}/files?${params}`);
+    const body = (await res.json()) as { files: DriveItem[]; nextPageToken?: string };
+    items.push(...body.files);
+    pageToken = body.nextPageToken;
+  } while (pageToken);
+  return items;
+}
+
+export async function getFolderName(folderId: string): Promise<string> {
+  if (folderId === 'root') return 'My Drive';
+  const res = await authedFetch(`${API}/files/${encodeURIComponent(folderId)}?fields=name`);
+  return ((await res.json()) as { name: string }).name;
+}
+
+/**
+ * Finds folders by name anywhere you can see them, including "Computers" (folders backed up by
+ * Google Drive for desktop), which are not inside My Drive.
+ */
+export async function searchFolders(text: string): Promise<DriveItem[]> {
+  const params = new URLSearchParams({
+    q: `name contains ${quote(text)} and mimeType = '${FOLDER_MIME}' and trashed = false`,
+    fields: 'files(id,name,mimeType)',
+    pageSize: '50',
+    orderBy: 'name',
+  });
+  const res = await authedFetch(`${API}/files?${params}`);
+  return ((await res.json()) as { files: DriveItem[] }).files;
 }

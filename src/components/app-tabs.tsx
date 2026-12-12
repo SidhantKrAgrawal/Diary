@@ -33,7 +33,7 @@ export default function AppTabs() {
   const insets = useSafeAreaInsets();
   const web = Platform.OS === 'web';
   return (
-    <Tabs style={{ flexDirection: web ? 'column-reverse' : 'column' }}>
+    <Tabs style={{ flex: 1, flexDirection: web ? 'column-reverse' : 'column' }}>
       <TabSlot style={{ flex: 1 }} />
       <TabList
         style={[
